@@ -185,6 +185,59 @@ def test_load_offline_map_matrix_supports_standard_weight_file(tmp_path: Path) -
     np.testing.assert_allclose(mapped, np.array([[1.75, 3.9]]))
 
 
+def _write_map(path: Path, n_a: int, n_b: int, row, col, weights) -> None:
+    with Dataset(path, "w") as nc:
+        nc.createDimension("n_a", n_a)
+        nc.createDimension("n_b", n_b)
+        nc.createDimension("n_s", len(row))
+        nc.createVariable("row", "i4", ("n_s",))[:] = row
+        nc.createVariable("col", "i4", ("n_s",))[:] = col
+        nc.createVariable("S", "f8", ("n_s",))[:] = weights
+
+
+def test_load_offline_map_matrix_shifts_one_based_map_without_source_cell_one(
+    tmp_path: Path,
+) -> None:
+    # 1-based map that never uses source cell 1 (smallest col is 3) but does
+    # use the last target and source cells; must still be shifted by one.
+    path = tmp_path / "map.nc"
+    _write_map(path, 5, 3, row=[1, 2, 2, 3], col=[3, 4, 5, 5], weights=[1.0, 0.5, 0.5, 1.0])
+
+    matrix = _load_offline_map_matrix(path)
+    assert matrix.shape == (3, 5)
+    source = np.array([10.0, 20.0, 30.0, 40.0, 50.0])
+    np.testing.assert_allclose(matrix.dot(source), [30.0, 45.0, 50.0])
+
+
+def test_load_offline_map_matrix_shifts_one_based_map_that_fits_unshifted(
+    tmp_path: Path,
+) -> None:
+    # Largest indices fit even without a shift; the old check silently left
+    # these weights off by one cell.
+    path = tmp_path / "map.nc"
+    _write_map(path, 6, 3, row=[2, 3], col=[2, 4], weights=[1.0, 1.0])
+
+    matrix = _load_offline_map_matrix(path)
+    source = np.arange(6, dtype=float) * 10.0
+    np.testing.assert_allclose(matrix.dot(source), [0.0, 10.0, 30.0])
+
+
+def test_load_offline_map_matrix_keeps_zero_based_map(tmp_path: Path) -> None:
+    path = tmp_path / "map.nc"
+    _write_map(path, 4, 2, row=[0, 1], col=[2, 3], weights=[1.0, 1.0])
+
+    matrix = _load_offline_map_matrix(path)
+    np.testing.assert_allclose(matrix.dot([1.0, 2.0, 3.0, 4.0]), [3.0, 4.0])
+
+
+def test_load_offline_map_matrix_rejects_out_of_range_indices(tmp_path: Path) -> None:
+    path = tmp_path / "map.nc"
+    _write_map(path, 4, 2, row=[0, 2], col=[0, 1], weights=[1.0, 1.0])
+
+    with pytest.raises(ValueError, match="out of range"):
+        _load_offline_map_matrix(path)
+
+
 def test_remap_scalar_fields_reshapes_back_to_lat_lon() -> None:
     weights = sparse.csr_matrix(np.eye(4))
     source = {"rho": np.array([[[1.0, 2.0, 3.0, 4.0]]])}

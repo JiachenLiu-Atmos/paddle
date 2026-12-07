@@ -345,9 +345,23 @@ def _load_offline_map_matrix(map_path: str | os.PathLike[str]) -> sparse.csr_mat
         col = _pick_var(nc, ("col", "col_idx", "src_address"))[:].astype(np.int64)
         weights = _pick_var(nc, ("S", "weight", "weights", "remap_matrix"))[:]
 
-    if row.min() == 1 and col.min() == 1:
+    # TempestRemap (row/col), SCRIP (src/dst_address) and ESMF weight files all
+    # store 1-based indices. Treat the indices as 1-based unless an index of 0
+    # appears, which only a 0-based file can contain. Do not require both
+    # minima to equal 1: a map need not use source (or target) cell 1, e.g. a
+    # bilinear C36 -> 19x36 map whose smallest col is 6.
+    if row.size and row.min() >= 1 and col.min() >= 1:
         row = row - 1
         col = col - 1
+
+    if row.size and (
+        row.min() < 0 or row.max() >= n_target or col.min() < 0 or col.max() >= n_source
+    ):
+        raise ValueError(
+            f"Map file {map_path} has indices out of range after index-base "
+            f"detection: row in [{row.min()}, {row.max()}] for n_target={n_target}, "
+            f"col in [{col.min()}, {col.max()}] for n_source={n_source}"
+        )
 
     matrix = sparse.coo_matrix(
         (weights, (row, col)),
